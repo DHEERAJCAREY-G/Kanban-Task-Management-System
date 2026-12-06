@@ -1,9 +1,380 @@
-import React,{useState,useEffect} from 'react';import {createRoot} from 'react-dom/client';import {Provider,useSelector,useDispatch} from 'react-redux';import {BrowserRouter,Routes,Route,Navigate,NavLink,useNavigate} from 'react-router-dom';import {DragDropContext,Droppable,Draggable} from '@hello-pangea/dnd';import {ResponsiveContainer,PieChart,Pie,Cell,Tooltip,LineChart,Line,XAxis,YAxis,CartesianGrid} from 'recharts';import {io} from 'socket.io-client';import {store,setUser,setTasks,upsert,remove} from './store';import {api,mock,socketToken} from './api';import './index.css';
-const statuses=['Pending','Processing','Done'];const colors=['#f59e0b','#6366f1','#10b981'];const today=()=>new Date().toLocaleDateString('en-CA');const overdue=t=>t.status!=='Done'&&t.dueDate&&t.dueDate<today();
-function Auth({register=false}){const [form,F]=useState({name:'',email:'',password:''});const [error,E]=useState('');const [busy,B]=useState(false);const d=useDispatch(),nav=useNavigate();async function submit(e){e.preventDefault();E('');B(true);try{if(register){await api.register(form);nav('/login')}else{d(setUser(await api.login({email:form.email,password:form.password})));nav('/dashboard')}}catch(e){E(e.response?.data?.message||e.message)}finally{B(false)}}return <div className="auth"><form className="panel authform" onSubmit={submit}><h1>TaskFlow</h1><h2>{register?'Create account':'Welcome back'}</h2>{mock&&<p>Demo mode — use any valid email and password of at least 6 characters.</p>}{(register?['name','email','password']:['email','password']).map(k=><label key={k}>{k}<input required type={k==='password'?'password':k==='email'?'email':'text'} minLength={k==='password'?6:undefined} value={form[k]} onChange={e=>F({...form,[k]:e.target.value})}/></label>)}{error&&<p className="error">{error}</p>}<button disabled={busy}>{busy?'Please wait…':register?'Register':'Login'}</button><NavLink to={register?'/login':'/register'}>{register?'Already registered? Login':'Create an account'}</NavLink></form></div>}
-function Stats(){const tasks=useSelector(s=>s.tasks);const done=tasks.filter(t=>t.status==='Done').length;return <div className="stats">{[['Total tasks',tasks.length],['Pending',tasks.filter(t=>t.status==='Pending').length],['Completed',done],['Completion',`${tasks.length?Math.round(done/tasks.length*100):0}%`]].map(([k,v])=><div className="panel" key={k}><p>{k}</p><strong>{v}</strong></div>)}</div>}
-function Editor({task,close,save}){const [t,T]=useState({...task,subtasks:task.subtasks||[],comments:task.comments||[]});const [sub,S]=useState(''),[comment,C]=useState(''),[err,E]=useState(''),[busy,B]=useState(false);const change=(k,v)=>T(x=>({...x,[k]:v}));return <div className="overlay"><form className="panel modal" onSubmit={async e=>{e.preventDefault();B(true);try{await save(t);close()}catch(e){E(e.message)}finally{B(false)}}}><div className="heading"><h2>{t.id?'Task details':'New task'}</h2><button type="button" className="secondary" onClick={close}>Close</button></div><label>Title<input required value={t.title} onChange={e=>change('title',e.target.value)}/></label><label>Description<textarea value={t.description||''} onChange={e=>change('description',e.target.value)}/></label><label>Status<select value={t.status} onChange={e=>change('status',e.target.value)}>{statuses.map(s=><option key={s}>{s}</option>)}</select></label><label>Priority<select value={t.priority} onChange={e=>change('priority',e.target.value)}>{['Low','Medium','High'].map(s=><option key={s}>{s}</option>)}</select></label><label>Due date<input type="date" value={t.dueDate||''} onChange={e=>change('dueDate',e.target.value)}/></label><h3>Subtasks</h3>{t.subtasks.map((s,i)=><div className="inline" key={i}><input type="checkbox" checked={s.done} onChange={e=>change('subtasks',t.subtasks.map((x,j)=>i===j?{...x,done:e.target.checked}:x))}/><span>{s.title}</span></div>)}<div className="inline"><input placeholder="New subtask" value={sub} onChange={e=>S(e.target.value)}/><button type="button" onClick={()=>{if(sub.trim()){change('subtasks',[...t.subtasks,{title:sub.trim(),done:false}]);S('')}}}>Add</button></div><h3>Comments</h3>{t.comments.map((c,i)=><p key={i}>{c.text}</p>)}<div className="inline"><input placeholder="Write a comment" value={comment} onChange={e=>C(e.target.value)}/><button type="button" onClick={()=>{if(comment.trim()){change('comments',[...t.comments,{text:comment.trim(),createdAt:new Date().toISOString()}]);C('')}}}>Add</button></div>{err&&<p className="error">{err}</p>}<button disabled={busy}>Save task</button></form></div>}
-function Board(){const tasks=useSelector(s=>s.tasks),d=useDispatch();const [edit,E]=useState(null),[err,X]=useState('');async function save(t){const result=await api.save(t);d(upsert(result))}async function drag(r){if(!r.destination||r.source.droppableId===r.destination.droppableId)return;const t=tasks.find(x=>String(x.id)===r.draggableId);try{await save({...t,status:r.destination.droppableId})}catch(e){X(e.message)}}return <><div className="heading"><h1>Task board</h1><button onClick={()=>E({title:'',status:'Pending',priority:'Medium'})}>+ New task</button></div>{err&&<p className="error">{err}</p>}<DragDropContext onDragEnd={drag}><div className="board">{statuses.map((s,i)=><Droppable key={s} droppableId={s}>{p=><section className="column" ref={p.innerRef} {...p.droppableProps}><h3 style={{color:colors[i]}}>{s} · {tasks.filter(t=>t.status===s).length}</h3>{tasks.filter(t=>t.status===s).map((t,j)=><Draggable key={t.id} draggableId={String(t.id)} index={j}>{p=><article className="panel task" ref={p.innerRef} {...p.draggableProps} {...p.dragHandleProps}><h3>{t.title}</h3><p>{t.description}</p><small>{t.priority} priority · {t.dueDate||'No due date'}</small>{overdue(t)&&<p className="error">Overdue</p>}<div className="inline"><button className="secondary" onClick={()=>E(t)}>Details / Edit</button><button className="danger" onClick={async()=>{if(confirm('Delete this task?'))try{await api.remove(t.id);d(remove(t.id))}catch(e){X(e.message)}}}>Delete</button></div></article>}</Draggable>)}{p.placeholder}</section>}</Droppable>)}</div></DragDropContext>{edit&&<Editor task={edit} close={()=>E(null)} save={save}/>}</>}
-function Analytics(){const tasks=useSelector(s=>s.tasks);const pie=statuses.map(name=>({name,value:tasks.filter(t=>t.status===name).length}));const dates=[...new Set(tasks.map(t=>t.createdAt?.slice(0,10)).filter(Boolean))].sort();const line=dates.map(date=>({date,created:tasks.filter(t=>t.createdAt?.startsWith(date)).length}));return <><h1>Analytics</h1><Stats/><div className="charts"><div className="panel"><h2>Task distribution</h2><ResponsiveContainer width="100%" height={260}><PieChart><Pie data={pie} dataKey="value" nameKey="name" outerRadius={90} label>{pie.map((x,i)=><Cell key={x.name} fill={colors[i]}/>)}</Pie><Tooltip/></PieChart></ResponsiveContainer>{pie.map((x,i)=><p key={x.name} style={{color:colors[i]}}>{x.name}: {x.value}</p>)}</div><div className="panel"><h2>Tasks created by date</h2><ResponsiveContainer width="100%" height={260}><LineChart data={line}><CartesianGrid strokeDasharray="3 3"/><XAxis dataKey="date"/><YAxis allowDecimals={false}/><Tooltip/><Line dataKey="created" stroke="#6366f1"/></LineChart></ResponsiveContainer></div></div><div className="panel"><h2>Overdue tasks ({tasks.filter(overdue).length})</h2>{tasks.filter(overdue).map(t=><p key={t.id}>{t.title} — {t.dueDate}</p>)}</div></>}
-function Shell(){const user=useSelector(s=>s.user),d=useDispatch();const [err,E]=useState('');useEffect(()=>{if(!user)return;let active=true;api.tasks().then(t=>{if(active)d(setTasks(t))}).catch(e=>{if(active)E(e.message)});if(mock)return()=>{active=false};const socket=io(import.meta.env.VITE_SOCKET_URL||'http://localhost:3000',{withCredentials:true,auth:{token:socketToken()}});socket.on('task_created',t=>d(upsert(t)));socket.on('task_updated',t=>d(upsert(t)));socket.on('task_deleted',t=>d(remove(t?.id??t)));socket.on('connect_error',()=>E('Real-time connection unavailable'));socket.on('connect',()=>{E('');api.tasks().then(t=>{if(active)d(setTasks(t))}).catch(e=>E(e.message))});return()=>{active=false;socket.disconnect()}},[user,d]);if(!user)return <Navigate to="/login" replace/>;return <div className="layout"><aside><h2>TaskFlow</h2>{[['dashboard','Dashboard'],['tasks','Task board'],['analytics','Analytics']].map(([p,n])=><NavLink key={p} to={'/'+p}>{n}</NavLink>)}<button onClick={async()=>{try{await api.logout()}catch(e){console.error(e)}finally{d(setUser(null))}}}>Logout</button></aside><main><header>Welcome, {user.name||user.email} {mock&&<small> · Demo mode</small>}</header>{err&&<p className="error">{err}</p>}<Routes><Route path="dashboard" element={<><h1>Dashboard</h1><Stats/><Board/></>}/><Route path="tasks" element={<Board/>}/><Route path="analytics" element={<Analytics/>}/><Route path="*" element={<Navigate to="/dashboard" replace/>}/></Routes></main></div>}
-createRoot(document.getElementById('root')).render(<Provider store={store}><BrowserRouter><Routes><Route path="/login" element={<Auth key="login"/>}/><Route path="/register" element={<Auth key="register" register/>}/><Route path="/*" element={<Shell/>}/></Routes></BrowserRouter></Provider>);
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Provider, useDispatch, useSelector } from 'react-redux';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { io } from 'socket.io-client';
+import {
+  addWorkspace,
+  pushToast,
+  remove,
+  setActiveWorkspaceId,
+  setAuthChecked,
+  setInvitations,
+  setLoadingTasks,
+  setLoadingWorkspaces,
+  setTasks,
+  setUser,
+  setWorkspaceDetail,
+  setWorkspaces,
+  store,
+  upsert,
+} from './store';
+import { api, setUnauthorizedHandler, SOCKET_URL, socketToken } from './api';
+import Sidebar from './components/Sidebar';
+import ToastContainer from './components/ToastContainer';
+import TaskModal from './components/TaskModal';
+import { CreateWorkspaceModal, InviteMemberModal } from './components/WorkspaceModals';
+import { LogoIcon, MenuIcon } from './components/Icons';
+import AuthPage from './pages/AuthPage';
+import DashboardPage from './pages/DashboardPage';
+import BoardPage from './pages/BoardPage';
+import AnalyticsPage from './pages/AnalyticsPage';
+import TeamPage from './pages/TeamPage';
+import SettingsPage from './pages/SettingsPage';
+import './index.css';
+
+function Shell() {
+  const user = useSelector((s) => s.user);
+  const authChecked = useSelector((s) => s.authChecked);
+  const workspaces = useSelector((s) => s.workspaces);
+  const activeWorkspaceId = useSelector((s) => s.activeWorkspaceId);
+  const members = useSelector((s) => s.workspaceMembers);
+  const invitations = useSelector((s) => s.invitations);
+  const dispatch = useDispatch();
+
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [createWsOpen, setCreateWsOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [taskModalState, setTaskModalState] = useState(null);
+  const [pageError, setPageError] = useState('');
+
+  const socketRef = useRef(null);
+  const activeWorkspaceRef = useRef(activeWorkspaceId);
+  activeWorkspaceRef.current = activeWorkspaceId;
+
+  const activeWorkspace = workspaces.find((w) => String(w.id) === String(activeWorkspaceId)) || null;
+
+  const notify = useCallback(
+    (message, type = 'info') => {
+      dispatch(pushToast({ message, type }));
+    },
+    [dispatch]
+  );
+
+  useEffect(() => {
+    setUnauthorizedHandler((msg) => {
+      dispatch(pushToast({ type: 'error', message: msg || 'Session expired. Please sign in.' }));
+      dispatch(setUser(null));
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [dispatch]);
+
+  const loadWorkspacesAndInvites = useCallback(async () => {
+    dispatch(setLoadingWorkspaces(true));
+    try {
+      const [wsList, invList] = await Promise.all([
+        api.workspaces(),
+        api.invitations().catch(() => []),
+      ]);
+      dispatch(setWorkspaces(wsList));
+      dispatch(setInvitations(invList));
+      setPageError('');
+    } catch (err) {
+      setPageError(err.message);
+    } finally {
+      dispatch(setLoadingWorkspaces(false));
+    }
+  }, [dispatch]);
+
+  const loadWorkspaceData = useCallback(
+    async (workspaceId) => {
+      if (!workspaceId) return;
+      dispatch(setLoadingTasks(true));
+      try {
+        const [wsDetail, taskList] = await Promise.all([
+          api.workspace(workspaceId),
+          api.tasks(workspaceId),
+        ]);
+        dispatch(setWorkspaceDetail(wsDetail));
+        dispatch(setTasks(taskList));
+        setPageError('');
+      } catch (err) {
+        setPageError(err.message);
+      } finally {
+        dispatch(setLoadingTasks(false));
+      }
+    },
+    [dispatch]
+  );
+
+  useEffect(() => {
+    if (!user) return;
+    loadWorkspacesAndInvites();
+  }, [user, loadWorkspacesAndInvites]);
+
+  useEffect(() => {
+    if (!user || !activeWorkspaceId) return;
+    loadWorkspaceData(activeWorkspaceId);
+  }, [user, activeWorkspaceId, loadWorkspaceData]);
+
+  useEffect(() => {
+    if (!user) return;
+
+    const socket = io(SOCKET_URL, {
+      withCredentials: true,
+      auth: { token: socketToken() },
+    });
+    socketRef.current = socket;
+
+    const onConnect = () => {
+      if (activeWorkspaceRef.current) {
+        socket.emit('join_workspace', { workspaceId: activeWorkspaceRef.current });
+        loadWorkspaceData(activeWorkspaceRef.current);
+      }
+    };
+
+    const onCreated = (task) => {
+      if (!task?.workspaceId || String(task.workspaceId) === String(activeWorkspaceRef.current)) {
+        dispatch(upsert(task));
+      }
+    };
+
+    const onUpdated = (task) => {
+      if (!task?.workspaceId || String(task.workspaceId) === String(activeWorkspaceRef.current)) {
+        dispatch(upsert(task));
+      }
+    };
+
+    const onDeleted = (payload) => {
+      const id = payload?.id ?? payload;
+      const wsId = payload?.workspaceId;
+      if (!wsId || String(wsId) === String(activeWorkspaceRef.current)) {
+        dispatch(remove(id));
+      }
+    };
+
+    const onConnectError = () => {
+      notify('Real-time connection unavailable', 'error');
+    };
+
+    socket.on('connect', onConnect);
+    socket.on('task_created', onCreated);
+    socket.on('task_updated', onUpdated);
+    socket.on('task_deleted', onDeleted);
+    socket.on('connect_error', onConnectError);
+
+    return () => {
+      socket.off('connect', onConnect);
+      socket.off('task_created', onCreated);
+      socket.off('task_updated', onUpdated);
+      socket.off('task_deleted', onDeleted);
+      socket.off('connect_error', onConnectError);
+      socket.disconnect();
+      socketRef.current = null;
+    };
+  }, [user, dispatch, loadWorkspaceData, notify]);
+
+  useEffect(() => {
+    const socket = socketRef.current;
+    if (!socket || !socket.connected || !activeWorkspaceId) return;
+    socket.emit('join_workspace', { workspaceId: activeWorkspaceId });
+    return () => {
+      if (socket.connected) {
+        socket.emit('leave_workspace', { workspaceId: activeWorkspaceId });
+      }
+    };
+  }, [activeWorkspaceId]);
+
+  if (!authChecked) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-[#FFF9F0]">
+        <div className="flex items-center gap-3 rounded-2xl border border-[#EDE4D6] bg-white px-5 py-3 shadow-sm">
+          <span className="inline-flex h-8 w-8 animate-pulse items-center justify-center rounded-xl bg-[#E5DDF8] text-[#3E2F6B]">
+            <LogoIcon />
+          </span>
+          <span className="text-sm font-semibold text-[#29283A]">Restoring workspace…</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) return <Navigate to="/login" replace />;
+
+  return (
+    <div className="flex min-h-dvh bg-[#FFF9F0] text-[#29283A]">
+      <Sidebar
+        user={user}
+        workspaces={workspaces}
+        activeWorkspaceId={activeWorkspaceId}
+        membersCount={members.length}
+        pendingInvitesCount={invitations.length}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+        onSelectWorkspace={(id) => dispatch(setActiveWorkspaceId(id))}
+        onOpenCreateWorkspace={() => setCreateWsOpen(true)}
+        onLogout={async () => {
+          try {
+            await api.logout();
+          } finally {
+            dispatch(setUser(null));
+          }
+        }}
+      />
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-[#EDE4D6] bg-[#FFFDF9]/90 px-4 py-3 backdrop-blur-xs sm:px-6">
+          <div className="flex min-w-0 items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open navigation menu"
+              aria-expanded={mobileMenuOpen}
+              className="rounded-xl border border-[#EDE4D6] bg-white p-2 text-[#29283A] hover:bg-[#FFF3EC] lg:hidden"
+            >
+              <MenuIcon />
+            </button>
+            <span className="truncate text-sm font-bold text-[#29283A]">
+              {activeWorkspace ? activeWorkspace.name : 'Select or create a workspace'}
+            </span>
+          </div>
+          <div className="truncate text-xs text-[#6B6880]">
+            Signed in as <span className="font-bold text-[#29283A]">{user.name || user.email}</span>
+          </div>
+        </header>
+
+        <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
+          {pageError && (
+            <div
+              role="alert"
+              className="mb-5 rounded-2xl border border-[#F5AFA3] bg-[#FFF0EE] px-4 py-3 text-sm font-medium text-[#8A2B21]"
+            >
+              {pageError}
+            </div>
+          )}
+
+          <Routes>
+            <Route
+              path="dashboard"
+              element={
+                <DashboardPage
+                  onOpenCreateWorkspace={() => setCreateWsOpen(true)}
+                  onOpenNewTask={(status = 'Pending') =>
+                    setTaskModalState({ title: '', status, priority: 'Medium' })
+                  }
+                  onEditTask={(t) => setTaskModalState(t)}
+                />
+              }
+            />
+            <Route
+              path="my-tasks"
+              element={
+                <BoardPage
+                  myTasksOnly
+                  onOpenNewTask={(status = 'Pending') =>
+                    setTaskModalState({ title: '', status, priority: 'Medium' })
+                  }
+                  onEditTask={(t) => setTaskModalState(t)}
+                  onOpenCreateWorkspace={() => setCreateWsOpen(true)}
+                />
+              }
+            />
+            <Route
+              path="tasks"
+              element={
+                <BoardPage
+                  onOpenNewTask={(status = 'Pending') =>
+                    setTaskModalState({ title: '', status, priority: 'Medium' })
+                  }
+                  onEditTask={(t) => setTaskModalState(t)}
+                  onOpenCreateWorkspace={() => setCreateWsOpen(true)}
+                />
+              }
+            />
+            <Route
+              path="analytics"
+              element={<AnalyticsPage onOpenCreateWorkspace={() => setCreateWsOpen(true)} />}
+            />
+            <Route
+              path="team"
+              element={
+                <TeamPage
+                  onOpenInviteMember={() => setInviteOpen(true)}
+                  onOpenCreateWorkspace={() => setCreateWsOpen(true)}
+                  onRefreshWorkspace={() => activeWorkspaceId && loadWorkspaceData(activeWorkspaceId)}
+                  onRefreshInvitations={loadWorkspacesAndInvites}
+                />
+              }
+            />
+            <Route
+              path="settings"
+              element={<SettingsPage onOpenCreateWorkspace={() => setCreateWsOpen(true)} />}
+            />
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
+          </Routes>
+        </main>
+      </div>
+
+      <CreateWorkspaceModal
+        open={createWsOpen}
+        onClose={() => setCreateWsOpen(false)}
+        onCreated={(ws) => dispatch(addWorkspace(ws))}
+        onNotify={notify}
+      />
+
+      <InviteMemberModal
+        open={inviteOpen}
+        workspace={activeWorkspace}
+        onClose={() => setInviteOpen(false)}
+        onInvited={() => activeWorkspaceId && loadWorkspaceData(activeWorkspaceId)}
+        onNotify={notify}
+      />
+
+      <TaskModal
+        open={Boolean(taskModalState)}
+        task={taskModalState}
+        currentUser={user}
+        workspace={activeWorkspace}
+        members={members}
+        onClose={() => setTaskModalState(null)}
+        onTaskSaved={(saved) => dispatch(upsert(saved))}
+        onNotify={notify}
+      />
+    </div>
+  );
+}
+
+function AppBootstrap() {
+  const dispatch = useDispatch();
+
+  useEffect(() => {
+    let active = true;
+    api
+      .me()
+      .then((user) => {
+        if (active) dispatch(setUser(user));
+      })
+      .catch(() => {
+        if (active) dispatch(setAuthChecked(true));
+      });
+    return () => {
+      active = false;
+    };
+  }, [dispatch]);
+
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route path="/login" element={<AuthPage key="login" />} />
+        <Route path="/register" element={<AuthPage key="register" register />} />
+        <Route path="/*" element={<Shell />} />
+      </Routes>
+      <ToastContainer />
+    </BrowserRouter>
+  );
+}
+
+createRoot(document.getElementById('root')).render(
+  <Provider store={store}>
+    <AppBootstrap />
+  </Provider>
+);
